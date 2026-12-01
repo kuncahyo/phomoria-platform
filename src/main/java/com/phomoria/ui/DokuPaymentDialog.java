@@ -30,6 +30,7 @@ public final class DokuPaymentDialog extends JDialog {
 
     private CloudPaymentService.Payment payment;
     private boolean closing;
+    private boolean creating;
     private boolean paid;
     private boolean polling;
     private boolean expirationPending;
@@ -83,6 +84,7 @@ public final class DokuPaymentDialog extends JDialog {
     }
 
     private void beginPayment() {
+        creating = true;
         cancel.setEnabled(false);
         new SwingWorker<CloudPaymentService.Payment, Void>() {
             @Override protected CloudPaymentService.Payment doInBackground() throws Exception {
@@ -90,6 +92,7 @@ public final class DokuPaymentDialog extends JDialog {
             }
 
             @Override protected void done() {
+                creating = false;
                 if (closing) return;
                 try {
                     payment = get();
@@ -156,6 +159,8 @@ public final class DokuPaymentDialog extends JDialog {
         if (closing || paid || payment == null) return;
         voucher.setEnabled(false);
         cancel.setEnabled(false);
+        pollTimer.stop();
+        countdownTimer.stop();
         note.setText("Membatalkan QRIS DOKU sebelum memeriksa voucher...");
 
         new SwingWorker<String, Void>() {
@@ -191,6 +196,8 @@ public final class DokuPaymentDialog extends JDialog {
                 } catch (Exception ex) {
                     voucher.setEnabled(true);
                     cancel.setEnabled(true);
+                    if (!expirationPending) countdownTimer.start();
+                    pollTimer.start();
                     note.setText("DOKU belum mengonfirmasi pembatalan QRIS. Voucher belum dapat digunakan.");
                     DebugLog.error("Could not expire DOKU QRIS before voucher authorization.", ex);
                     JOptionPane.showMessageDialog(DokuPaymentDialog.this,
@@ -261,6 +268,10 @@ public final class DokuPaymentDialog extends JDialog {
 
     private void closeDialog() {
         if (closing) return;
+        if (creating) {
+            note.setText("QRIS sedang dibuat. Tunggu hingga proses selesai sebelum menutup popup.");
+            return;
+        }
         if (payment == null || paid || terminal || isTerminal(payment.status())) {
             closing = true;
             stopTimers();
@@ -275,6 +286,8 @@ public final class DokuPaymentDialog extends JDialog {
         // to the start screen, so the same session cannot leave two live payments.
         cancel.setEnabled(false);
         voucher.setEnabled(false);
+        pollTimer.stop();
+        countdownTimer.stop();
         note.setText("Meminta DOKU membatalkan QRIS...");
         new SwingWorker<Void, Void>() {
             @Override protected Void doInBackground() throws Exception {
@@ -308,6 +321,8 @@ public final class DokuPaymentDialog extends JDialog {
                     } else {
                         cancel.setEnabled(true);
                         voucher.setEnabled(payment != null && !payment.qrContent().isBlank());
+                        if (!expirationPending) countdownTimer.start();
+                        pollTimer.start();
                         note.setText("QRIS masih aktif. Status pembayaran tetap dipantau.");
                     }
                 }
