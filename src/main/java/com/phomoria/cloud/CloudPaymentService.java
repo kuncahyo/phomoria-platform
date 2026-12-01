@@ -45,6 +45,11 @@ public final class CloudPaymentService {
         return json.getAsJsonObject("data").get("status").getAsString();
     }
 
+    public String refreshStatus(String transactionId) throws Exception {
+        JsonObject json = send("POST", "/api/payments/" + transactionId + "/refresh", "{}");
+        return json.getAsJsonObject("data").get("status").getAsString();
+    }
+
     private JsonObject send(String method, String path, String body) throws Exception {
         CloudConfig config = CloudConfigManager.getConfig();
         String token = config.getToken();
