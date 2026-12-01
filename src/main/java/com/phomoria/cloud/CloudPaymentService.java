@@ -12,6 +12,19 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
 public final class CloudPaymentService {
+    public static final class ApiException extends IOException {
+        private final int statusCode;
+
+        public ApiException(int statusCode, String message) {
+            super(message);
+            this.statusCode = statusCode;
+        }
+
+        public int getStatusCode() {
+            return statusCode;
+        }
+    }
+
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(8))
             .build();
@@ -105,7 +118,7 @@ public final class CloudPaymentService {
         if (response.statusCode() < 200 || response.statusCode() >= 300
                 || !json.has("success") || !json.get("success").getAsBoolean()) {
             String message = string(json, "message");
-            throw new IOException(message.isBlank()
+            throw new ApiException(response.statusCode(), message.isBlank()
                     ? "Permintaan pembayaran ditolak (HTTP " + response.statusCode() + ")."
                     : message);
         }
