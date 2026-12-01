@@ -356,7 +356,6 @@ public final class DokuPaymentDialog extends JDialog {
         countdown.setText("00:00");
         countdown.setForeground(new Color(210, 55, 55));
         note.setText("Waktu QR habis. Memastikan status pembayaran terakhir...");
-        pollTimer.setDelay(1000);
         pollTimer.setInitialDelay(0);
         pollTimer.start();
         pollStatus();
