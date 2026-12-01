@@ -3,6 +3,7 @@ package com.phomoria.ui;
 import com.phomoria.app.ApplicationFrame;
 import com.phomoria.app.AppContext;
 import com.phomoria.cloud.PaymentProviderService;
+import com.phomoria.cloud.CloudConfigManager;
 import com.phomoria.debug.DebugLog;
 import com.phomoria.theme.ThemeBackgroundPanel;
 import com.phomoria.theme.ThemeButton;
@@ -37,6 +38,10 @@ public final class StartScreen extends JPanel {
             pay.setEnabled(false);
             new SwingWorker<String, Void>() {
                 @Override protected String doInBackground() throws Exception {
+                    // Legacy installations without a Cloud login retain the Midtrans default.
+                    if (CloudConfigManager.getConfig().getToken().isBlank()) {
+                        return "midtrans";
+                    }
                     return new PaymentProviderService().getProvider();
                 }
 
