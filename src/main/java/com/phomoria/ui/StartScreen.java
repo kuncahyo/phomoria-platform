@@ -54,8 +54,8 @@ public final class StartScreen extends JPanel {
                     } catch (Exception ex) {
                         DebugLog.error("Could not resolve account payment provider. Payment was not started.", ex);
                         JOptionPane.showMessageDialog(frame,
-                                "Tidak dapat membaca pengaturan payment gateway akun.\\n"
-                                        + "Pembayaran belum dimulai untuk mencegah penggunaan provider yang salah.\\n\\n"
+                                "Tidak dapat membaca pengaturan payment gateway akun.\n"
+                                        + "Pembayaran belum dimulai untuk mencegah penggunaan provider yang salah.\n\n"
                                         + rootMessage(ex),
                                 "Payment Gateway", JOptionPane.ERROR_MESSAGE);
                     }
