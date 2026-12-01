@@ -34,9 +34,10 @@ public final class CloudPaymentService {
         JsonObject json = send("POST", "/api/payments", payload.toString());
         JsonObject data = json.getAsJsonObject("data");
         String transactionId = data.get("transaction_id").getAsString();
-        String checkoutUrl = data.get("checkout_url").getAsString();
-        if (transactionId.isBlank() || checkoutUrl.isBlank()) {
-            throw new IOException("Phomoria Cloud tidak mengembalikan URL pembayaran DOKU.");
+        String checkoutUrl = data.has("checkout_url") && !data.get("checkout_url").isJsonNull()
+                ? data.get("checkout_url").getAsString() : "";
+        if (transactionId.isBlank()) {
+            throw new IOException("Phomoria Cloud tidak mengembalikan ID transaksi DOKU.");
         }
         return new Payment(
                 transactionId,
