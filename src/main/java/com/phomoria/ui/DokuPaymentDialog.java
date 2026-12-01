@@ -93,9 +93,10 @@ public final class DokuPaymentDialog extends JDialog {
                 if (closing) return;
                 try {
                     payment = get();
-                    note.setText("Total: " + java.text.NumberFormat
+                    String totalText = java.text.NumberFormat
                             .getCurrencyInstance(new java.util.Locale("id", "ID"))
-                            .format(payment.amount()));
+                            .format(payment.amount());
+                    note.setText("Total: " + totalText + "  •  Scan QRIS untuk membayar");
 
                     if ("PAID".equalsIgnoreCase(payment.status())) {
                         completePayment();
@@ -231,8 +232,6 @@ public final class DokuPaymentDialog extends JDialog {
                                 + ". Tutup jendela untuk kembali ke halaman awal.");
                         voucher.setEnabled(false);
                         cancel.setText("TUTUP");
-                    } else if (!expirationPending) {
-                        note.setText("Scan QRIS untuk membayar. Menunggu konfirmasi DOKU...");
                     }
                 } catch (Exception ex) {
                     note.setText("Koneksi terganggu. Status pembayaran akan diperiksa kembali...");
@@ -262,19 +261,58 @@ public final class DokuPaymentDialog extends JDialog {
 
     private void closeDialog() {
         if (closing) return;
-        if (payment != null && !paid && !isTerminal(payment.status())) {
-            int answer = JOptionPane.showConfirmDialog(
-                    this,
-                    "Menutup popup tidak membatalkan QRIS. QR dapat tetap dibayar sampai kedaluwarsa. Tutup sekarang?",
-                    "Transaksi masih berjalan",
-                    JOptionPane.YES_NO_OPTION,
-                    JOptionPane.WARNING_MESSAGE);
-            if (answer != JOptionPane.YES_OPTION) return;
+        if (payment == null || paid || terminal || isTerminal(payment.status())) {
+            closing = true;
+            stopTimers();
+            if (terminal || (payment != null && isTerminal(payment.status()))) {
+                AppContext.beginNewSessionId();
+            }
+            dispose();
+            return;
         }
-        closing = true;
-        stopTimers();
-        if (terminal) AppContext.beginNewSessionId();
-        dispose();
+
+        // Match the Midtrans BATAL behavior: expire the provider QR before returning
+        // to the start screen, so the same session cannot leave two live payments.
+        cancel.setEnabled(false);
+        voucher.setEnabled(false);
+        note.setText("Meminta DOKU membatalkan QRIS...");
+        new SwingWorker<Void, Void>() {
+            @Override protected Void doInBackground() throws Exception {
+                if (payment != null) service.cancelPayment(payment.transactionId());
+                return null;
+            }
+
+            @Override protected void done() {
+                if (closing) return;
+                try {
+                    get();
+                    terminal = true;
+                    closing = true;
+                    stopTimers();
+                    AppContext.beginNewSessionId();
+                    dispose();
+                } catch (Exception ex) {
+                    DebugLog.error("Could not cancel DOKU QRIS when closing payment dialog.", ex);
+                    int answer = JOptionPane.showConfirmDialog(
+                            DokuPaymentDialog.this,
+                            "DOKU belum mengonfirmasi pembatalan QRIS. Jika ditutup, transaksi lama mungkin masih dapat dibayar.\n\n"
+                                    + "Tutup popup tanpa membatalkan transaksi?",
+                            "Pembatalan QRIS belum terkonfirmasi",
+                            JOptionPane.YES_NO_OPTION,
+                            JOptionPane.WARNING_MESSAGE);
+                    if (answer == JOptionPane.YES_OPTION) {
+                        closing = true;
+                        stopTimers();
+                        // Keep the same session ID so the application cannot create a second payment.
+                        dispose();
+                    } else {
+                        cancel.setEnabled(true);
+                        voucher.setEnabled(payment != null && !payment.qrContent().isBlank());
+                        note.setText("QRIS masih aktif. Status pembayaran tetap dipantau.");
+                    }
+                }
+            }
+        }.execute();
     }
 
     private void handleCountdownTick() {
