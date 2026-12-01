@@ -16,28 +16,37 @@ public final class CloudPaymentService {
             .connectTimeout(Duration.ofSeconds(8))
             .build();
 
-    public record Payment(String transactionId, String checkoutUrl, String status, int amount) {}
+    public record Payment(
+            String transactionId,
+            String qrContent,
+            String status,
+            int amount,
+            String expiresAt
+    ) {}
 
     public Payment createPayment() throws Exception {
         DeviceInfo device = DeviceManager.getDevice();
         if (device == null || device.getUuid() == null || device.getUuid().isBlank()) {
             throw new IllegalStateException("Identitas perangkat belum tersedia.");
         }
-        String sessionId = AppContext.pendingSessionId();
+
         JsonObject payload = new JsonObject();
         payload.addProperty("device_uuid", device.getUuid());
-        payload.addProperty("client_session_id", sessionId);
+        payload.addProperty("client_session_id", AppContext.pendingSessionId());
 
-        JsonObject json = send("POST", "/api/payments", payload.toString());
-        JsonObject data = json.getAsJsonObject("data");
-        String transactionId = data.get("transaction_id").getAsString();
-        String checkoutUrl = data.has("checkout_url") && !data.get("checkout_url").isJsonNull()
-                ? data.get("checkout_url").getAsString() : "";
+        JsonObject data = send("POST", "/api/payments", payload.toString()).getAsJsonObject("data");
+        String transactionId = string(data, "transaction_id");
         if (transactionId.isBlank()) {
             throw new IOException("Phomoria Cloud tidak mengembalikan ID transaksi DOKU.");
         }
-        return new Payment(transactionId, checkoutUrl,
-                data.get("status").getAsString(), data.get("amount").getAsInt());
+
+        return new Payment(
+                transactionId,
+                string(data, "qr_content"),
+                string(data, "status"),
+                data.has("amount") ? data.get("amount").getAsInt() : 0,
+                string(data, "expires_at")
+        );
     }
 
     public String checkStatus(String transactionId) throws Exception {
@@ -48,6 +57,15 @@ public final class CloudPaymentService {
     public String refreshStatus(String transactionId) throws Exception {
         JsonObject json = send("POST", "/api/payments/" + transactionId + "/refresh", "{}");
         return json.getAsJsonObject("data").get("status").getAsString();
+    }
+
+    public void cancelPayment(String transactionId) throws Exception {
+        send("POST", "/api/payments/" + transactionId + "/cancel", "{}");
+    }
+
+    private static String string(JsonObject object, String key) {
+        return object.has(key) && !object.get(key).isJsonNull()
+                ? object.get(key).getAsString() : "";
     }
 
     private JsonObject send(String method, String path, String body) throws Exception {
@@ -63,9 +81,10 @@ public final class CloudPaymentService {
 
         String url = server.replaceAll("/+$", "") + path;
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
-                .timeout(Duration.ofSeconds(20))
+                .timeout(Duration.ofSeconds(25))
                 .header("Accept", "application/json")
                 .header("Authorization", "Bearer " + token);
+
         if ("GET".equals(method)) {
             builder.GET();
         } else {
@@ -82,12 +101,13 @@ public final class CloudPaymentService {
             throw new IOException("Respons pembayaran Phomoria Cloud tidak valid (HTTP "
                     + response.statusCode() + ").");
         }
+
         if (response.statusCode() < 200 || response.statusCode() >= 300
                 || !json.has("success") || !json.get("success").getAsBoolean()) {
-            String message = json.has("message") && !json.get("message").isJsonNull()
-                    ? json.get("message").getAsString()
-                    : "Permintaan pembayaran ditolak (HTTP " + response.statusCode() + ").";
-            throw new IOException(message);
+            String message = string(json, "message");
+            throw new IOException(message.isBlank()
+                    ? "Permintaan pembayaran ditolak (HTTP " + response.statusCode() + ")."
+                    : message);
         }
         return json;
     }
