@@ -33,6 +33,7 @@ public final class DokuPaymentDialog extends JDialog {
     private boolean paid;
     private boolean polling;
     private boolean expirationPending;
+    private boolean terminal;
     private boolean pollFailureLogged;
     private int remainingSeconds;
     private int pollsSinceRefresh;
@@ -222,6 +223,7 @@ public final class DokuPaymentDialog extends JDialog {
                     if ("PAID".equalsIgnoreCase(status)) {
                         completePayment();
                     } else if (isTerminal(status)) {
+                        terminal = true;
                         stopTimers();
                         qr.setIcon(null);
                         qr.setText("TRANSAKSI " + status);
@@ -271,6 +273,7 @@ public final class DokuPaymentDialog extends JDialog {
         }
         closing = true;
         stopTimers();
+        if (terminal) AppContext.beginNewSessionId();
         dispose();
     }
 
@@ -293,11 +296,9 @@ public final class DokuPaymentDialog extends JDialog {
         pollTimer.start();
         pollStatus();
 
-        expiryGraceTimer = new Timer(15000, e -> {
-            if (closing || paid) return;
-            closing = true;
-            stopTimers();
-            dispose();
+        expiryGraceTimer = new Timer(60000, e -> {
+            if (closing || paid || terminal) return;
+            note.setText("QRIS sudah melewati waktu berlaku, tetapi DOKU belum mengonfirmasi status akhirnya. Tetap periksa status; jangan membuat transaksi baru agar tidak terjadi pembayaran ganda.");
         });
         expiryGraceTimer.setRepeats(false);
         expiryGraceTimer.start();
