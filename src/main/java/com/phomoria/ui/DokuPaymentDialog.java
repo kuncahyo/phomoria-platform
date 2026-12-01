@@ -36,6 +36,7 @@ public final class DokuPaymentDialog extends JDialog {
     private boolean expirationPending;
     private boolean terminal;
     private boolean pollFailureLogged;
+    private boolean voucherFallbackAllowed;
     private int remainingSeconds;
     private int pollsSinceRefresh;
     private Timer expiryGraceTimer;
@@ -130,6 +131,13 @@ public final class DokuPaymentDialog extends JDialog {
                     qr.setText("QRIS TIDAK DAPAT DIBUAT");
                     cancel.setText("TUTUP");
                     cancel.setEnabled(true);
+                    voucherFallbackAllowed = isDefinitiveNoTransactionRejection(ex);
+                    voucher.setEnabled(voucherFallbackAllowed);
+                    if (voucherFallbackAllowed) {
+                        note.setText("<html><div style='text-align:center'>"
+                                + escape(error)
+                                + "<br><br>Gunakan voucher jika tersedia, atau pilih Midtrans melalui pengaturan provider.</div></html>");
+                    }
                     DebugLog.error("Could not create DOKU SNAP QRIS.", ex);
                 }
             }
@@ -155,7 +163,19 @@ public final class DokuPaymentDialog extends JDialog {
     }
 
     private void openVoucherDialog(JFrame owner) {
-        if (closing || paid || payment == null) return;
+        if (closing || paid) return;
+
+        // HTTP 422 from the create endpoint is returned before a payment
+        // transaction is persisted, so there is no DOKU QR to expire.
+        if (payment == null) {
+            if (!voucherFallbackAllowed) return;
+            closing = true;
+            stopTimers();
+            dispose();
+            new VoucherDialog(owner, paymentSuccess).setVisible(true);
+            return;
+        }
+
         voucher.setEnabled(false);
         cancel.setEnabled(false);
         pollTimer.stop();
@@ -381,6 +401,17 @@ public final class DokuPaymentDialog extends JDialog {
             expiryGraceTimer.stop();
             expiryGraceTimer = null;
         }
+    }
+
+    private boolean isDefinitiveNoTransactionRejection(Exception exception) {
+        Throwable cause = exception;
+        while (cause != null) {
+            if (cause instanceof CloudPaymentService.ApiException apiException) {
+                return apiException.getStatusCode() == 422;
+            }
+            cause = cause.getCause();
+        }
+        return false;
     }
 
     private static String rootMessage(Exception ex) {
