@@ -22,6 +22,7 @@ public final class DokuPaymentDialog extends JDialog {
     private boolean polling;
     private boolean closing;
     private boolean paid;
+    private boolean terminal;
     private boolean pollFailureLogged;
     private int pollsSinceProviderRefresh;
 
@@ -167,6 +168,7 @@ public final class DokuPaymentDialog extends JDialog {
                     if ("PAID".equalsIgnoreCase(status)) {
                         completePayment();
                     } else if ("EXPIRED".equalsIgnoreCase(status) || "CANCELLED".equalsIgnoreCase(status)) {
+                        terminal = true;
                         pollTimer.stop();
                         message.setText("Transaksi DOKU berakhir dengan status: " + status
                                 + ". Kembali ke halaman awal untuk memulai sesi baru.");
@@ -197,7 +199,7 @@ public final class DokuPaymentDialog extends JDialog {
 
     private void closeDialog() {
         if (closing) return;
-        if (payment != null && !paid) {
+        if (payment != null && !paid && !terminal) {
             int answer = JOptionPane.showConfirmDialog(
                     this,
                     "Menutup jendela tidak membatalkan transaksi DOKU. Transaksi dapat tetap dibayar sampai kedaluwarsa. Tutup sekarang?",
