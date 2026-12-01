@@ -155,51 +155,51 @@ public final class DokuPaymentDialog extends JDialog {
     private void openVoucherDialog(JFrame owner) {
         if (closing || paid || payment == null) return;
         voucher.setEnabled(false);
-        VoucherDialog dialog = new VoucherDialog(owner, this::completeWithVoucher);
-        dialog.setVisible(true);
-        if (!closing && !paid) voucher.setEnabled(true);
-    }
-
-    private void completeWithVoucher() {
-        if (closing || paid) return;
-        if (payment == null) {
-            finishWithVoucher();
-            return;
-        }
-
-        voucher.setEnabled(false);
         cancel.setEnabled(false);
-        note.setText("Membatalkan QRIS DOKU sebelum melanjutkan dengan voucher...");
-        new SwingWorker<Void, Void>() {
-            @Override protected Void doInBackground() throws Exception {
-                service.cancelPayment(payment.transactionId());
-                return null;
+        note.setText("Membatalkan QRIS DOKU sebelum memeriksa voucher...");
+
+        new SwingWorker<String, Void>() {
+            @Override protected String doInBackground() throws Exception {
+                try {
+                    service.cancelPayment(payment.transactionId());
+                    return "CANCELLED";
+                } catch (Exception cancelError) {
+                    String latest = service.checkStatus(payment.transactionId());
+                    if ("PAID".equalsIgnoreCase(latest)) return "PAID";
+                    if ("CANCELLED".equalsIgnoreCase(latest) || "FAILED".equalsIgnoreCase(latest)) return latest;
+                    throw cancelError;
+                }
             }
 
             @Override protected void done() {
                 if (closing) return;
                 try {
-                    get();
-                    finishWithVoucher();
+                    String status = get();
+                    if ("PAID".equalsIgnoreCase(status)) {
+                        completePayment();
+                        return;
+                    }
+
+                    // A new session ID is allocated only after DOKU confirms that the
+                    // old QR is terminal. Voucher authorization will bind to this new ID.
+                    terminal = true;
+                    closing = true;
+                    stopTimers();
+                    AppContext.beginNewSessionId();
+                    dispose();
+                    new VoucherDialog(owner, paymentSuccess).setVisible(true);
                 } catch (Exception ex) {
                     voucher.setEnabled(true);
                     cancel.setEnabled(true);
-                    note.setText("DOKU belum mengonfirmasi pembatalan QRIS. Voucher belum dapat melanjutkan sesi.");
+                    note.setText("DOKU belum mengonfirmasi pembatalan QRIS. Voucher belum dapat digunakan.");
                     DebugLog.error("Could not expire DOKU QRIS before voucher authorization.", ex);
                     JOptionPane.showMessageDialog(DokuPaymentDialog.this,
-                            "QRIS belum berhasil dibatalkan di DOKU. Sesi tidak dilanjutkan untuk mencegah dua pembayaran aktif.\n\n"
+                            "QRIS belum berhasil dibatalkan di DOKU. Voucher belum dibuka agar tidak terjadi dua pembayaran aktif.\n\n"
                                     + rootMessage(ex),
                             "Pembatalan QRIS", JOptionPane.WARNING_MESSAGE);
                 }
             }
         }.execute();
-    }
-
-    private void finishWithVoucher() {
-        closing = true;
-        stopTimers();
-        dispose();
-        paymentSuccess.run();
     }
 
     private void pollStatus() {
