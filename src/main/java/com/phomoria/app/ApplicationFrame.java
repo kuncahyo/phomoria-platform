@@ -236,13 +236,14 @@ public final class ApplicationFrame extends JFrame {
 
     public void showStart() {
         DebugLog.info("Navigation -> START");
+        AppContext.beginNewSessionId();
         replace("START", new StartScreen(this));
         cards.show(root, "START");
     }
 
     public void startPaidSession() {
         DebugLog.info("Paid session started.");
-        AppContext.newSession();
+        AppContext.startPreparedSession();
         replace("MAIN", new MainScreen(this));
         cards.show(root, "MAIN");
     }
@@ -275,7 +276,7 @@ public final class ApplicationFrame extends JFrame {
             root.remove(main);
         }
 
-        AppContext.newSession();
+        AppContext.restartCurrentSession();
         replace("FRAME_SELECTION", new FrameSelectionScreen(this));
         cards.show(root, "FRAME_SELECTION");
 
