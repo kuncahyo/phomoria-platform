@@ -2,6 +2,7 @@ package com.phomoria.ui;
 
 import com.phomoria.app.AppContext;
 import com.phomoria.app.ApplicationFrame;
+import com.phomoria.cloud.PaymentProviderService;
 import com.phomoria.config.AppSettings;
 import com.phomoria.debug.DebugLog;
 import com.phomoria.debug.PerformanceDiagnostics;
@@ -21,13 +22,17 @@ public final class AdvancedSettingsScreen extends JPanel {
     private final JComboBox<String> duration;
     private final JCheckBox cpu;
     private final JCheckBox gc;
+    private final JComboBox<String> paymentProvider = new JComboBox<>(new String[]{"Midtrans", "DOKU"});
+    private final JLabel paymentProviderStatus = new JLabel("Memuat pengaturan akun...");
+    private boolean paymentProviderReady;
+    private String loadedPaymentProvider = "midtrans";
     private final DefaultListModel<File> logModel = new DefaultListModel<>();
     private final JList<File> logList = new JList<>(logModel);
 
     public AdvancedSettingsScreen(ApplicationFrame frame, Runnable back) {
         this.frame = frame;
         this.back = back;
-        PerformanceDiagnostics.isEnabled(); // Also applies any elapsed automatic expiry.
+        PerformanceDiagnostics.isEnabled();
         AppSettings settings = AppContext.settings();
         setLayout(new BorderLayout(12, 12));
         setBorder(BorderFactory.createEmptyBorder(24, 32, 24, 32));
@@ -38,6 +43,26 @@ public final class AdvancedSettingsScreen extends JPanel {
 
         JPanel content = new JPanel();
         content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+
+        JPanel providerPanel = new JPanel(new GridBagLayout());
+        providerPanel.setBorder(BorderFactory.createTitledBorder("Payment Provider"));
+        GridBagConstraints pg = new GridBagConstraints();
+        pg.insets = new Insets(7, 8, 7, 8);
+        pg.fill = GridBagConstraints.HORIZONTAL;
+        pg.gridx = 0;
+        pg.gridy = 0;
+        pg.weightx = 0;
+        providerPanel.add(new JLabel("Provider pembayaran akun:"), pg);
+        pg.gridx = 1;
+        pg.weightx = 1;
+        paymentProvider.setEnabled(false);
+        providerPanel.add(paymentProvider, pg);
+        pg.gridx = 1;
+        pg.gridy = 1;
+        providerPanel.add(paymentProviderStatus, pg);
+        providerPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        content.add(providerPanel);
+        content.add(Box.createVerticalStrut(12));
 
         JPanel diagnostics = new JPanel();
         diagnostics.setLayout(new BoxLayout(diagnostics, BoxLayout.Y_AXIS));
@@ -97,11 +122,68 @@ public final class AdvancedSettingsScreen extends JPanel {
         refresh.addActionListener(e -> refreshLogs());
         open.addActionListener(e -> openSelectedLog());
         cancel.addActionListener(e -> back.run());
-        save.addActionListener(e -> saveSettings(settings));
+        save.addActionListener(e -> saveSettings(settings, save));
         refreshLogs();
+        loadPaymentProviderSetting();
     }
 
-    private void saveSettings(AppSettings settings) {
+    private void loadPaymentProviderSetting() {
+        paymentProviderStatus.setText("Mengambil pengaturan provider akun...");
+        new SwingWorker<String, Void>() {
+            @Override protected String doInBackground() throws Exception {
+                return new PaymentProviderService().getProvider();
+            }
+            @Override protected void done() {
+                try {
+                    loadedPaymentProvider = get();
+                    paymentProvider.setSelectedItem("doku".equals(loadedPaymentProvider) ? "DOKU" : "Midtrans");
+                    paymentProviderReady = true;
+                    paymentProvider.setEnabled(true);
+                    paymentProviderStatus.setText("Berlaku untuk semua perangkat dalam akun ini.");
+                } catch (Exception ex) {
+                    paymentProviderReady = false;
+                    paymentProvider.setEnabled(false);
+                    paymentProviderStatus.setText("Login / koneksi akun diperlukan untuk mengubah provider.");
+                    DebugLog.error("Failed to load account payment provider.", ex);
+                }
+            }
+        }.execute();
+    }
+
+    private void saveSettings(AppSettings settings, JButton save) {
+        String selectedProvider = "DOKU".equals(paymentProvider.getSelectedItem()) ? "doku" : "midtrans";
+        if (paymentProviderReady && !selectedProvider.equals(loadedPaymentProvider)) {
+            save.setEnabled(false);
+            paymentProvider.setEnabled(false);
+            paymentProviderStatus.setText("Menyimpan pengaturan provider akun...");
+            new SwingWorker<String, Void>() {
+                @Override protected String doInBackground() throws Exception {
+                    return new PaymentProviderService().updateProvider(selectedProvider);
+                }
+                @Override protected void done() {
+                    try {
+                        loadedPaymentProvider = get();
+                        paymentProviderStatus.setText(
+                                "Provider akun berhasil diubah. Berlaku untuk semua perangkat.");
+                        saveLocalSettings(settings);
+                    } catch (Exception ex) {
+                        save.setEnabled(true);
+                        paymentProvider.setEnabled(true);
+                        paymentProviderStatus.setText("Gagal menyimpan provider akun.");
+                        DebugLog.error("Failed to update account payment provider.", ex);
+                        JOptionPane.showMessageDialog(AdvancedSettingsScreen.this,
+                                "Provider pembayaran tidak berhasil disimpan:\n" + rootMessage(ex)
+                                        + "\nPengaturan diagnostik belum disimpan.",
+                                "Payment Provider", JOptionPane.ERROR_MESSAGE);
+                    }
+                }
+            }.execute();
+            return;
+        }
+        saveLocalSettings(settings);
+    }
+
+    private void saveLocalSettings(AppSettings settings) {
         settings.setPerformanceDiagnosticsDurationDays(switch (duration.getSelectedIndex()) {
             case 1 -> 30;
             case 2 -> 0;
@@ -109,17 +191,20 @@ public final class AdvancedSettingsScreen extends JPanel {
         });
         settings.setPerformanceDiagnosticsCpuEnabled(cpu.isSelected());
         settings.setPerformanceDiagnosticsGcEnabled(gc.isSelected());
-        boolean wasEnabled = settings.isPerformanceDiagnosticsEnabled();
         settings.setPerformanceDiagnosticsEnabled(enabled.isSelected());
-        if (enabled.isSelected() && wasEnabled) {
-            // Preserve the original enable timestamp when only options are changed.
-        }
         AppContext.saveSettings();
-        DebugLog.info("Performance diagnostics settings saved. enabled=" + enabled.isSelected()
-                + ", durationDays=" + settings.getPerformanceDiagnosticsDurationDays());
+        DebugLog.info("Advanced settings saved. diagnosticsEnabled=" + enabled.isSelected()
+                + ", durationDays=" + settings.getPerformanceDiagnosticsDurationDays()
+                + ", paymentProvider=" + loadedPaymentProvider);
         JOptionPane.showMessageDialog(this, "Advanced settings tersimpan.", "Phomoria",
                 JOptionPane.INFORMATION_MESSAGE);
         back.run();
+    }
+
+    private static String rootMessage(Exception ex) {
+        Throwable cause = ex;
+        while (cause.getCause() != null) cause = cause.getCause();
+        return cause.getMessage() == null ? cause.toString() : cause.getMessage();
     }
 
     private void refreshLogs() {
