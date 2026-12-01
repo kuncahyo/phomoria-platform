@@ -113,7 +113,6 @@ public final class DokuPaymentDialog extends JDialog {
                         remainingSeconds = calculateRemainingSeconds(payment.expiresAt());
                         updateCountdown();
                         countdownTimer.start();
-                        note.setText("Scan QRIS untuk membayar. Menunggu konfirmasi DOKU...");
                     } else {
                         qr.setText("QRIS BELUM TERSEDIA");
                         note.setText("Status pembuatan QRIS belum dapat dipastikan. Sistem akan memeriksa transaksi yang sama; jangan membuat sesi pembayaran baru.");
