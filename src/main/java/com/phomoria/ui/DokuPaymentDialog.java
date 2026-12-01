@@ -282,23 +282,36 @@ public final class DokuPaymentDialog extends JDialog {
             return;
         }
 
-        // Match the Midtrans BATAL behavior: expire the provider QR before returning
-        // to the start screen, so the same session cannot leave two live payments.
+        // Expire the provider QR before returning to the start screen.
         cancel.setEnabled(false);
         voucher.setEnabled(false);
         pollTimer.stop();
         countdownTimer.stop();
         note.setText("Meminta DOKU membatalkan QRIS...");
-        new SwingWorker<Void, Void>() {
-            @Override protected Void doInBackground() throws Exception {
-                if (payment != null) service.cancelPayment(payment.transactionId());
-                return null;
+        new SwingWorker<String, Void>() {
+            @Override protected String doInBackground() throws Exception {
+                try {
+                    service.cancelPayment(payment.transactionId());
+                    return "CANCELLED";
+                } catch (Exception cancelError) {
+                    String latest = service.checkStatus(payment.transactionId());
+                    if ("PAID".equalsIgnoreCase(latest)
+                            || "CANCELLED".equalsIgnoreCase(latest)
+                            || "FAILED".equalsIgnoreCase(latest)) {
+                        return latest;
+                    }
+                    throw cancelError;
+                }
             }
 
             @Override protected void done() {
                 if (closing) return;
                 try {
-                    get();
+                    String status = get();
+                    if ("PAID".equalsIgnoreCase(status)) {
+                        completePayment();
+                        return;
+                    }
                     terminal = true;
                     closing = true;
                     stopTimers();
@@ -316,7 +329,7 @@ public final class DokuPaymentDialog extends JDialog {
                     if (answer == JOptionPane.YES_OPTION) {
                         closing = true;
                         stopTimers();
-                        // Keep the same session ID so the application cannot create a second payment.
+                        // Keep the same session ID so a second payment cannot be created.
                         dispose();
                     } else {
                         cancel.setEnabled(true);
