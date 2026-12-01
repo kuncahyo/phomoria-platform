@@ -1,157 +1,203 @@
 package com.phomoria.ui;
 
-import com.phomoria.cloud.CloudPaymentService;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.EncodeHintType;
+import com.google.zxing.WriterException;
+import com.google.zxing.client.j2se.MatrixToImageWriter;
+import com.google.zxing.qrcode.QRCodeWriter;
 import com.phomoria.app.AppContext;
+import com.phomoria.cloud.CloudPaymentService;
 import com.phomoria.debug.DebugLog;
-import javax.swing.*;
+import com.phomoria.theme.ThemeDialogSupport;
 import java.awt.*;
-import java.net.URI;
-import java.text.NumberFormat;
-import java.util.Locale;
+import java.awt.image.BufferedImage;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.Map;
+import javax.swing.*;
 
 public final class DokuPaymentDialog extends JDialog {
     private final Runnable paymentSuccess;
-    private final JLabel message = new JLabel("Pilih metode untuk memulai sesi foto.", SwingConstants.CENTER);
-    private final JLabel amount = new JLabel(" ", SwingConstants.CENTER);
-    private final JButton payWithDoku = new JButton("BAYAR DENGAN DOKU");
-    private final JButton useVoucher = new JButton("GUNAKAN VOUCHER");
-    private final JButton openCheckout = new JButton("BUKA HALAMAN PEMBAYARAN");
-    private final JButton close = new JButton("TUTUP");
+    private final JLabel qr = new JLabel("Menghubungkan ke pembayaran...", SwingConstants.CENTER);
+    private final JLabel note = new JLabel("Menunggu QRIS dari DOKU", SwingConstants.CENTER);
+    private final JLabel countdown = new JLabel("--:--", SwingConstants.RIGHT);
+    private final JButton cancel = new JButton("BATAL");
+    private final JButton voucher = new JButton("VOUCHER");
     private final Timer pollTimer;
+    private final Timer countdownTimer;
     private final CloudPaymentService service = new CloudPaymentService();
+
     private CloudPaymentService.Payment payment;
-    private boolean polling;
     private boolean closing;
     private boolean paid;
-    private boolean terminal;
+    private boolean polling;
+    private boolean expirationPending;
     private boolean pollFailureLogged;
-    private int pollsSinceProviderRefresh;
+    private int remainingSeconds;
+    private int pollsSinceRefresh;
+    private Timer expiryGraceTimer;
 
     public DokuPaymentDialog(JFrame owner, Runnable paymentSuccess) {
-        super(owner, "Pembayaran DOKU", true);
+        super(owner, "Pembayaran QRIS DOKU", true);
         this.paymentSuccess = paymentSuccess;
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
-        setSize(540, 330);
+
+        JPanel content = ThemeDialogSupport.createPanel("payment-dialog");
+        JLabel title = new JLabel("", SwingConstants.CENTER);
+        title.setFont(new Font("SansSerif", Font.BOLD, 22));
+        qr.setFont(new Font("SansSerif", Font.PLAIN, 16));
+        note.setFont(new Font("SansSerif", Font.BOLD, 16));
+        countdown.setFont(new Font("SansSerif", Font.BOLD, 18));
+        voucher.setFont(new Font("SansSerif", Font.BOLD, 12));
+
+        ThemeDialogSupport.add(content, "payment-dialog-title", title,
+                "SCAN QR UNTUK PEMBAYARAN", 20, 12, 460, 36, true);
+        ThemeDialogSupport.add(content, "payment-dialog-qr", qr,
+                "QRIS", 70, 60, 360, 360, false);
+        ThemeDialogSupport.add(content, "payment-dialog-countdown", countdown,
+                "--:--", 360, 60, 110, 28, false);
+        ThemeDialogSupport.add(content, "payment-dialog-voucher", voucher,
+                "VOUCHER", 350, 385, 120, 34, true);
+        ThemeDialogSupport.add(content, "payment-dialog-note", note,
+                "Menunggu pembayaran", 20, 450, 460, 48, false);
+        ThemeDialogSupport.add(content, "payment-dialog-cancel", cancel,
+                "BATAL", 180, 510, 140, 36, true);
+
+        voucher.setFocusable(false);
+        voucher.setEnabled(false);
+        setContentPane(content);
+        pack();
         setLocationRelativeTo(owner);
-        setLayout(new BorderLayout(12, 12));
 
-        JLabel title = new JLabel("PEMBAYARAN", SwingConstants.CENTER);
-        title.setFont(new Font("SansSerif", Font.BOLD, 21));
-        message.setFont(new Font("SansSerif", Font.PLAIN, 15));
-        amount.setFont(new Font("SansSerif", Font.BOLD, 18));
-
-        JPanel center = new JPanel();
-        center.setLayout(new BoxLayout(center, BoxLayout.Y_AXIS));
-        center.setBorder(BorderFactory.createEmptyBorder(22, 28, 16, 28));
-        message.setAlignmentX(Component.CENTER_ALIGNMENT);
-        amount.setAlignmentX(Component.CENTER_ALIGNMENT);
-        payWithDoku.setAlignmentX(Component.CENTER_ALIGNMENT);
-        useVoucher.setAlignmentX(Component.CENTER_ALIGNMENT);
-        openCheckout.setAlignmentX(Component.CENTER_ALIGNMENT);
-        openCheckout.setEnabled(false);
-        openCheckout.setVisible(false);
-        center.add(message);
-        center.add(Box.createVerticalStrut(12));
-        center.add(amount);
-        center.add(Box.createVerticalStrut(18));
-        center.add(payWithDoku);
-        center.add(Box.createVerticalStrut(8));
-        center.add(useVoucher);
-        center.add(Box.createVerticalStrut(8));
-        center.add(openCheckout);
-
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.CENTER));
-        buttons.add(close);
-        add(title, BorderLayout.NORTH);
-        add(center, BorderLayout.CENTER);
-        add(buttons, BorderLayout.SOUTH);
-
-        payWithDoku.addActionListener(e -> beginPayment());
-        useVoucher.addActionListener(e -> openVoucherDialog(owner));
-        openCheckout.addActionListener(e -> openCheckout());
-        close.addActionListener(e -> closeDialog());
+        cancel.addActionListener(e -> closeDialog());
+        voucher.addActionListener(e -> openVoucherDialog(owner));
         addWindowListener(new java.awt.event.WindowAdapter() {
             @Override public void windowClosing(java.awt.event.WindowEvent e) { closeDialog(); }
         });
-        pollTimer = new Timer(3000, e -> pollStatus());
-    }
 
-    private void openVoucherDialog(JFrame owner) {
-        if (closing || payment != null) return;
-        useVoucher.setEnabled(false);
-        VoucherDialog dialog = new VoucherDialog(owner, () -> {
-            closing = true;
-            dispose();
-            paymentSuccess.run();
-        });
-        dialog.setVisible(true);
-        if (!closing) useVoucher.setEnabled(true);
+        pollTimer = new Timer(2500, e -> pollStatus());
+        countdownTimer = new Timer(1000, e -> handleCountdownTick());
+        beginPayment();
     }
 
     private void beginPayment() {
-        if (closing || payment != null) return;
-        payWithDoku.setEnabled(false);
-        useVoucher.setEnabled(false);
-        close.setEnabled(false);
-        message.setText("Menghubungkan ke Phomoria Cloud dan membuat pembayaran DOKU...");
+        cancel.setEnabled(false);
         new SwingWorker<CloudPaymentService.Payment, Void>() {
             @Override protected CloudPaymentService.Payment doInBackground() throws Exception {
                 return service.createPayment();
             }
+
             @Override protected void done() {
                 if (closing) return;
                 try {
                     payment = get();
-                    amount.setText("Total: " + NumberFormat.getCurrencyInstance(new Locale("id", "ID"))
+                    note.setText("Total: " + java.text.NumberFormat
+                            .getCurrencyInstance(new java.util.Locale("id", "ID"))
                             .format(payment.amount()));
-                    close.setEnabled(true);
-                    payWithDoku.setVisible(false);
-                    useVoucher.setVisible(false);
+
                     if ("PAID".equalsIgnoreCase(payment.status())) {
                         completePayment();
                         return;
                     }
-                    if (payment.checkoutUrl() != null && !payment.checkoutUrl().isBlank()) {
-                        message.setText("Halaman pembayaran DOKU siap. Selesaikan pembayaran di browser.");
-                        openCheckout.setVisible(true);
-                        openCheckout.setEnabled(true);
-                        openCheckout();
+
+                    if (!payment.qrContent().isBlank()) {
+                        showQr(payment.qrContent());
+                        voucher.setEnabled(true);
+                        cancel.setEnabled(true);
+                        remainingSeconds = calculateRemainingSeconds(payment.expiresAt());
+                        updateCountdown();
+                        countdownTimer.start();
+                        note.setText("Scan QRIS untuk membayar. Menunggu konfirmasi DOKU...");
                     } else {
-                        message.setText("Status pembuatan pembayaran sedang diverifikasi. Jangan membuat sesi baru...");
+                        qr.setText("QRIS BELUM TERSEDIA");
+                        note.setText("Status pembuatan QRIS belum dapat dipastikan. Sistem akan memeriksa transaksi yang sama; jangan membuat sesi pembayaran baru.");
+                        cancel.setEnabled(true);
                     }
                     pollTimer.start();
                 } catch (Exception ex) {
                     String error = rootMessage(ex);
                     if (error.contains("status EXPIRED") || error.contains("status CANCELLED")) {
                         AppContext.beginNewSessionId();
-                        message.setText("Transaksi sebelumnya sudah berakhir. Silakan mulai pembayaran baru.");
+                        note.setText("Transaksi sebelumnya sudah berakhir. Silakan mulai pembayaran baru.");
                     } else {
-                        message.setText("<html><div style='text-align:center'>"
-                                + escape(error) + "</div></html>");
+                        note.setText("<html><div style='text-align:center'>" + escape(error) + "</div></html>");
                     }
-                    payWithDoku.setEnabled(true);
-                    useVoucher.setEnabled(true);
-                    close.setEnabled(true);
-                    DebugLog.error("Could not create DOKU checkout.", ex);
+                    qr.setText("QRIS TIDAK DAPAT DIBUAT");
+                    cancel.setText("TUTUP");
+                    cancel.setEnabled(true);
+                    DebugLog.error("Could not create DOKU SNAP QRIS.", ex);
                 }
             }
         }.execute();
     }
 
-    private void openCheckout() {
-        if (payment == null || payment.checkoutUrl() == null || payment.checkoutUrl().isBlank()) return;
+    private void showQr(String content) throws WriterException {
+        Map<EncodeHintType, Object> hints = Map.of(EncodeHintType.MARGIN, 1);
+        var matrix = new QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, 340, 340, hints);
+        BufferedImage image = MatrixToImageWriter.toBufferedImage(matrix);
+        qr.setText(null);
+        qr.setIcon(new ImageIcon(image));
+    }
+
+    private int calculateRemainingSeconds(String expiresAt) {
+        if (expiresAt == null || expiresAt.isBlank()) return 15 * 60;
         try {
-            if (!Desktop.isDesktopSupported()) {
-                throw new IllegalStateException("Browser tidak dapat dibuka otomatis pada perangkat ini.");
-            }
-            Desktop.getDesktop().browse(URI.create(payment.checkoutUrl()));
-        } catch (Exception ex) {
-            message.setText("<html><div style='text-align:center'>Gagal membuka browser. Klik tombol lagi atau hubungi admin.</div></html>");
-            DebugLog.error("Could not open DOKU checkout URL.", ex);
-            JOptionPane.showMessageDialog(this,
-                    "Tidak dapat membuka halaman pembayaran DOKU:\n" + rootMessage(ex),
-                    "DOKU", JOptionPane.ERROR_MESSAGE);
+            Instant expiry = OffsetDateTime.parse(expiresAt).toInstant();
+            return (int) Math.max(1, Duration.between(Instant.now(), expiry).getSeconds());
+        } catch (RuntimeException ex) {
+            return 15 * 60;
         }
+    }
+
+    private void openVoucherDialog(JFrame owner) {
+        if (closing || paid || payment == null) return;
+        voucher.setEnabled(false);
+        VoucherDialog dialog = new VoucherDialog(owner, this::completeWithVoucher);
+        dialog.setVisible(true);
+        if (!closing && !paid) voucher.setEnabled(true);
+    }
+
+    private void completeWithVoucher() {
+        if (closing || paid) return;
+        if (payment == null) {
+            finishWithVoucher();
+            return;
+        }
+
+        voucher.setEnabled(false);
+        cancel.setEnabled(false);
+        note.setText("Membatalkan QRIS DOKU sebelum melanjutkan dengan voucher...");
+        new SwingWorker<Void, Void>() {
+            @Override protected Void doInBackground() throws Exception {
+                service.cancelPayment(payment.transactionId());
+                return null;
+            }
+
+            @Override protected void done() {
+                if (closing) return;
+                try {
+                    get();
+                    finishWithVoucher();
+                } catch (Exception ex) {
+                    voucher.setEnabled(true);
+                    cancel.setEnabled(true);
+                    note.setText("DOKU belum mengonfirmasi pembatalan QRIS. Voucher belum dapat melanjutkan sesi.");
+                    DebugLog.error("Could not expire DOKU QRIS before voucher authorization.", ex);
+                    JOptionPane.showMessageDialog(DokuPaymentDialog.this,
+                            "QRIS belum berhasil dibatalkan di DOKU. Sesi tidak dilanjutkan untuk mencegah dua pembayaran aktif.\n\n"
+                                    + rootMessage(ex),
+                            "Pembatalan QRIS", JOptionPane.WARNING_MESSAGE);
+                }
+            }
+        }.execute();
+    }
+
+    private void finishWithVoucher() {
+        closing = true;
+        stopTimers();
+        dispose();
+        paymentSuccess.run();
     }
 
     private void pollStatus() {
@@ -159,13 +205,14 @@ public final class DokuPaymentDialog extends JDialog {
         polling = true;
         new SwingWorker<String, Void>() {
             @Override protected String doInBackground() throws Exception {
-                pollsSinceProviderRefresh++;
-                if (pollsSinceProviderRefresh >= 20) {
-                    pollsSinceProviderRefresh = 0;
+                pollsSinceRefresh++;
+                if (pollsSinceRefresh >= 4) {
+                    pollsSinceRefresh = 0;
                     return service.refreshStatus(payment.transactionId());
                 }
                 return service.checkStatus(payment.transactionId());
             }
+
             @Override protected void done() {
                 polling = false;
                 if (closing) return;
@@ -174,20 +221,21 @@ public final class DokuPaymentDialog extends JDialog {
                     pollFailureLogged = false;
                     if ("PAID".equalsIgnoreCase(status)) {
                         completePayment();
-                    } else if ("EXPIRED".equalsIgnoreCase(status) || "CANCELLED".equalsIgnoreCase(status)) {
-                        terminal = true;
-                        pollTimer.stop();
-                        message.setText("Transaksi DOKU berakhir dengan status: " + status
-                                + ". Kembali ke halaman awal untuk memulai sesi baru.");
-                        openCheckout.setEnabled(false);
-                        close.setText("TUTUP");
-                    } else {
-                        message.setText("Menunggu konfirmasi pembayaran dari DOKU...");
+                    } else if (isTerminal(status)) {
+                        stopTimers();
+                        qr.setIcon(null);
+                        qr.setText("TRANSAKSI " + status);
+                        note.setText("Transaksi QRIS berakhir dengan status " + status
+                                + ". Tutup jendela untuk kembali ke halaman awal.");
+                        voucher.setEnabled(false);
+                        cancel.setText("TUTUP");
+                    } else if (!expirationPending) {
+                        note.setText("Scan QRIS untuk membayar. Menunggu konfirmasi DOKU...");
                     }
                 } catch (Exception ex) {
-                    message.setText("Koneksi terganggu. Status pembayaran akan diperiksa kembali...");
+                    note.setText("Koneksi terganggu. Status pembayaran akan diperiksa kembali...");
                     if (!pollFailureLogged) {
-                        DebugLog.error("DOKU payment status polling failed.", ex);
+                        DebugLog.error("DOKU QRIS payment status polling failed.", ex);
                         pollFailureLogged = true;
                     }
                 }
@@ -195,30 +243,79 @@ public final class DokuPaymentDialog extends JDialog {
         }.execute();
     }
 
+    private boolean isTerminal(String status) {
+        return "EXPIRED".equalsIgnoreCase(status)
+                || "CANCELLED".equalsIgnoreCase(status)
+                || "FAILED".equalsIgnoreCase(status);
+    }
+
     private void completePayment() {
         if (closing) return;
         paid = true;
         closing = true;
-        pollTimer.stop();
+        stopTimers();
         dispose();
         paymentSuccess.run();
     }
 
     private void closeDialog() {
         if (closing) return;
-        if (payment != null && !paid && !terminal) {
+        if (payment != null && !paid && !isTerminal(payment.status())) {
             int answer = JOptionPane.showConfirmDialog(
                     this,
-                    "Menutup jendela tidak membatalkan transaksi DOKU. Transaksi dapat tetap dibayar sampai kedaluwarsa. Tutup sekarang?",
+                    "Menutup popup tidak membatalkan QRIS. QR dapat tetap dibayar sampai kedaluwarsa. Tutup sekarang?",
                     "Transaksi masih berjalan",
                     JOptionPane.YES_NO_OPTION,
                     JOptionPane.WARNING_MESSAGE);
             if (answer != JOptionPane.YES_OPTION) return;
         }
         closing = true;
-        pollTimer.stop();
-        if (terminal) AppContext.beginNewSessionId();
+        stopTimers();
         dispose();
+    }
+
+    private void handleCountdownTick() {
+        if (expirationPending) return;
+        remainingSeconds--;
+        updateCountdown();
+        if (remainingSeconds <= 0) beginFinalPaymentCheck();
+    }
+
+    private void beginFinalPaymentCheck() {
+        if (closing || expirationPending || payment == null) return;
+        expirationPending = true;
+        countdownTimer.stop();
+        countdown.setText("00:00");
+        countdown.setForeground(new Color(210, 55, 55));
+        note.setText("Waktu QR habis. Memastikan status pembayaran terakhir...");
+        pollTimer.setDelay(1000);
+        pollTimer.setInitialDelay(0);
+        pollTimer.start();
+        pollStatus();
+
+        expiryGraceTimer = new Timer(15000, e -> {
+            if (closing || paid) return;
+            closing = true;
+            stopTimers();
+            dispose();
+        });
+        expiryGraceTimer.setRepeats(false);
+        expiryGraceTimer.start();
+    }
+
+    private void updateCountdown() {
+        int seconds = Math.max(0, remainingSeconds);
+        countdown.setText(String.format(java.util.Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60));
+        countdown.setForeground(seconds <= 60 ? new Color(210, 55, 55) : new Color(70, 70, 70));
+    }
+
+    private void stopTimers() {
+        pollTimer.stop();
+        countdownTimer.stop();
+        if (expiryGraceTimer != null) {
+            expiryGraceTimer.stop();
+            expiryGraceTimer = null;
+        }
     }
 
     private static String rootMessage(Exception ex) {
