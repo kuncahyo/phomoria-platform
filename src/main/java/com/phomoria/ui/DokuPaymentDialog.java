@@ -21,6 +21,7 @@ public final class DokuPaymentDialog extends JDialog {
     private boolean polling;
     private boolean closing;
     private boolean paid;
+    private boolean pollFailureLogged;
 
     public DokuPaymentDialog(JFrame owner, Runnable paymentSuccess) {
         super(owner, "Pembayaran DOKU", true);
@@ -113,6 +114,7 @@ public final class DokuPaymentDialog extends JDialog {
                 if (closing) return;
                 try {
                     String status = get();
+                    pollFailureLogged = false;
                     if ("PAID".equalsIgnoreCase(status)) {
                         paid = true;
                         closing = true;
@@ -129,7 +131,10 @@ public final class DokuPaymentDialog extends JDialog {
                     }
                 } catch (Exception ex) {
                     message.setText("Koneksi terganggu. Status pembayaran akan diperiksa kembali...");
-                    DebugLog.error("DOKU payment status polling failed.", ex);
+                    if (!pollFailureLogged) {
+                        DebugLog.error("DOKU payment status polling failed.", ex);
+                        pollFailureLogged = true;
+                    }
                 }
             }
         }.execute();
