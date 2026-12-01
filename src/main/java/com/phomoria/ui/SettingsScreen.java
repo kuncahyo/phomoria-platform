@@ -1080,6 +1080,7 @@ public final class SettingsScreen extends JPanel {
                 protected void done() {
                     try {
                         loadedPaymentProvider = get();
+                        paymentProvider.setEnabled(true);
                         paymentProviderStatus.setText(
                                 "Provider akun berhasil diubah. Berlaku untuk semua perangkat."
                         );
