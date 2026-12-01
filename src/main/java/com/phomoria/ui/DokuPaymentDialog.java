@@ -22,6 +22,7 @@ public final class DokuPaymentDialog extends JDialog {
     private boolean closing;
     private boolean paid;
     private boolean pollFailureLogged;
+    private int pollsSinceProviderRefresh;
 
     public DokuPaymentDialog(JFrame owner, Runnable paymentSuccess) {
         super(owner, "Pembayaran DOKU", true);
@@ -106,6 +107,11 @@ public final class DokuPaymentDialog extends JDialog {
         polling = true;
         new SwingWorker<String, Void>() {
             @Override protected String doInBackground() throws Exception {
+                pollsSinceProviderRefresh++;
+                if (pollsSinceProviderRefresh >= 20) {
+                    pollsSinceProviderRefresh = 0;
+                    return service.refreshStatus(payment.transactionId());
+                }
                 return service.checkStatus(payment.transactionId());
             }
 
