@@ -5,6 +5,7 @@ import com.phomoria.app.ApplicationFrame;
 import com.phomoria.camera.CameraDevice;
 import com.phomoria.camera.CameraManager;
 import com.phomoria.config.AppSettings;
+import com.phomoria.cloud.PaymentProviderService;
 import com.phomoria.debug.DebugLog;
 import com.phomoria.print.PrinterService;
 import com.phomoria.theme.ThemeEditorPanel;
@@ -53,6 +54,10 @@ public final class SettingsScreen extends JPanel {
     private final JCheckBox showCancelSession;
     private final JCheckBox livePhotoEnabled;
     private final JSpinner livePhotoDuration;
+    private final JComboBox<String> paymentProvider = new JComboBox<>(new String[]{"Midtrans", "DOKU"});
+    private final JLabel paymentProviderStatus = new JLabel("Memuat pengaturan akun...");
+    private String loadedPaymentProvider = "midtrans";
+    private boolean paymentProviderReady;
 
     private final MirrorPhotoSettingsPanel mirrorPhotoSettingsPanel;
     private final PhotoEffectSettingsPanel effectSettingsPanel;
@@ -161,6 +166,8 @@ public final class SettingsScreen extends JPanel {
                 "Aktifkan Live Photo (webcam)", settings.isLivePhotoEnabled());
         livePhotoDuration = new JSpinner(new SpinnerNumberModel(
                 settings.getLivePhotoDurationSeconds(), 1, 10, 1));
+        paymentProvider.setSelectedItem("Midtrans");
+        paymentProvider.setEnabled(false);
 
         mirrorPhotoSettingsPanel =
                 new MirrorPhotoSettingsPanel(
@@ -179,6 +186,7 @@ public final class SettingsScreen extends JPanel {
 
         printerSettingsPanel = new PrinterSettingsPanel(settings);
         setupCameraChooser(settings);
+        loadPaymentProviderSetting();
 
         cameraStatusTimer.setRepeats(true);
         cameraStatusTimer.start();
@@ -189,7 +197,7 @@ public final class SettingsScreen extends JPanel {
         JPanel settingsPanels =
                 new JPanel(
                         new GridLayout(
-                                4,
+                                5,
                                 1,
                                 10,
                                 10
@@ -208,6 +216,7 @@ public final class SettingsScreen extends JPanel {
                 printPaperSettingsPanel
         );
         settingsPanels.add(printerSettingsPanel);
+        settingsPanels.add(createAdvancedSettingsPanel());
 
         JPanel content =
                 new JPanel(
@@ -300,6 +309,57 @@ public final class SettingsScreen extends JPanel {
         DebugLog.info(
                 "SettingsScreen initialized."
         );
+    }
+
+
+    private JPanel createAdvancedSettingsPanel() {
+        JPanel panel = new JPanel(new GridBagLayout());
+        panel.setBorder(BorderFactory.createTitledBorder("Advanced"));
+        GridBagConstraints g = new GridBagConstraints();
+        g.insets = new Insets(7, 7, 7, 7);
+        g.fill = GridBagConstraints.HORIZONTAL;
+        g.gridx = 0;
+        g.gridy = 0;
+        g.weightx = 0;
+        panel.add(new JLabel("Payment Provider"), g);
+        g.gridx = 1;
+        g.weightx = 1;
+        panel.add(paymentProvider, g);
+        g.gridx = 1;
+        g.gridy = 1;
+        panel.add(paymentProviderStatus, g);
+        return panel;
+    }
+
+    private void loadPaymentProviderSetting() {
+        new SwingWorker<String, Void>() {
+            @Override
+            protected String doInBackground() throws Exception {
+                return new PaymentProviderService().getProvider();
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    loadedPaymentProvider = get();
+                    paymentProvider.setSelectedItem(
+                            "doku".equalsIgnoreCase(loadedPaymentProvider) ? "DOKU" : "Midtrans"
+                    );
+                    paymentProviderReady = true;
+                    paymentProvider.setEnabled(true);
+                    paymentProviderStatus.setText(
+                            "Berlaku untuk semua perangkat dalam akun ini."
+                    );
+                } catch (Exception ex) {
+                    paymentProviderReady = false;
+                    paymentProvider.setEnabled(false);
+                    paymentProviderStatus.setText(
+                            "Login / koneksi akun diperlukan untuk mengubah provider."
+                    );
+                    DebugLog.error("Failed to load account payment provider.", ex);
+                }
+            }
+        }.execute();
     }
 
     private void refreshCameraStatus() {
@@ -1003,7 +1063,54 @@ public final class SettingsScreen extends JPanel {
         }
     }
 
-    private void saveSettings(
+    private void saveSettings(AppSettings settings) {
+        String selectedProvider = "DOKU".equals(paymentProvider.getSelectedItem())
+                ? "doku" : "midtrans";
+
+        if (paymentProviderReady && !selectedProvider.equals(loadedPaymentProvider)) {
+            paymentProvider.setEnabled(false);
+            paymentProviderStatus.setText("Menyimpan pengaturan provider akun...");
+            new SwingWorker<String, Void>() {
+                @Override
+                protected String doInBackground() throws Exception {
+                    return new PaymentProviderService().updateProvider(selectedProvider);
+                }
+
+                @Override
+                protected void done() {
+                    try {
+                        loadedPaymentProvider = get();
+                        paymentProviderStatus.setText(
+                                "Provider akun berhasil diubah. Berlaku untuk semua perangkat."
+                        );
+                        saveLocalSettings(settings);
+                    } catch (Exception ex) {
+                        paymentProvider.setEnabled(true);
+                        paymentProviderStatus.setText("Gagal menyimpan provider akun.");
+                        DebugLog.error("Failed to update account payment provider.", ex);
+                        JOptionPane.showMessageDialog(
+                                SettingsScreen.this,
+                                "Provider pembayaran tidak berhasil disimpan:\\n" + rootMessage(ex)
+                                        + "\\nPengaturan lokal belum disimpan.",
+                                "Payment Provider",
+                                JOptionPane.ERROR_MESSAGE
+                        );
+                    }
+                }
+            }.execute();
+            return;
+        }
+
+        saveLocalSettings(settings);
+    }
+
+    private static String rootMessage(Exception ex) {
+        Throwable cause = ex;
+        while (cause.getCause() != null) cause = cause.getCause();
+        return cause.getMessage() == null ? cause.toString() : cause.getMessage();
+    }
+
+    private void saveLocalSettings(
             AppSettings settings
     ) {
 
