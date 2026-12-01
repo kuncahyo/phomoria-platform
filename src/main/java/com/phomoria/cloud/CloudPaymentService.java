@@ -2,6 +2,8 @@ package com.phomoria.cloud;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.phomoria.app.AppContext;
+import com.phomoria.session.PhotoSession;
 
 import java.io.IOException;
 import java.net.URI;
@@ -10,7 +12,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.UUID;
 
 public final class CloudPaymentService {
     private static final HttpClient HTTP = HttpClient.newBuilder()
@@ -21,9 +22,14 @@ public final class CloudPaymentService {
 
     public Payment createPayment() throws Exception {
         DeviceInfo device = DeviceManager.getDevice();
+        PhotoSession session = AppContext.session();
+        if (session == null || session.getSessionId().isBlank()) {
+            throw new IllegalStateException("Sesi foto belum siap. Silakan kembali ke halaman awal.");
+        }
         JsonObject payload = new JsonObject();
         payload.addProperty("device_uuid", device.getUuid());
-        payload.addProperty("client_session_id", UUID.randomUUID().toString());
+        // Reuse the photo session ID so the paid transaction can be bound to its later upload.
+        payload.addProperty("client_session_id", session.getSessionId());
 
         JsonObject json = send("POST", "/api/payments", payload.toString());
         JsonObject data = json.getAsJsonObject("data");
