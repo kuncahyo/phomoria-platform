@@ -74,10 +74,24 @@ public final class DokuPaymentDialog extends JDialog {
                     payment = get();
                     amount.setText("Total: " + NumberFormat.getCurrencyInstance(new Locale("id", "ID"))
                             .format(payment.amount()));
-                    message.setText("Halaman pembayaran DOKU siap. Selesaikan pembayaran di browser.");
-                    openCheckout.setEnabled(true);
                     close.setEnabled(true);
-                    openCheckout();
+
+                    if ("PAID".equalsIgnoreCase(payment.status())) {
+                        paid = true;
+                        closing = true;
+                        dispose();
+                        paymentSuccess.run();
+                        return;
+                    }
+
+                    if (payment.checkoutUrl() != null && !payment.checkoutUrl().isBlank()) {
+                        message.setText("Halaman pembayaran DOKU siap. Selesaikan pembayaran di browser.");
+                        openCheckout.setEnabled(true);
+                        openCheckout();
+                    } else {
+                        message.setText("Status pembuatan pembayaran sedang diverifikasi. Jangan membuat sesi baru...");
+                        openCheckout.setEnabled(false);
+                    }
                     pollTimer.start();
                 } catch (Exception ex) {
                     showError(rootMessage(ex));
@@ -87,7 +101,7 @@ public final class DokuPaymentDialog extends JDialog {
     }
 
     private void openCheckout() {
-        if (payment == null) return;
+        if (payment == null || payment.checkoutUrl() == null || payment.checkoutUrl().isBlank()) return;
         try {
             if (!Desktop.isDesktopSupported()) {
                 throw new IllegalStateException("Browser tidak dapat dibuka otomatis pada perangkat ini.");
