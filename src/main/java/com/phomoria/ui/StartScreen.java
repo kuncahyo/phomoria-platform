@@ -2,6 +2,9 @@ package com.phomoria.ui;
 
 import com.phomoria.app.ApplicationFrame;
 import com.phomoria.app.AppContext;
+import com.phomoria.cloud.CloudConfigManager;
+import com.phomoria.cloud.PaymentProviderService;
+import com.phomoria.debug.DebugLog;
 import com.phomoria.theme.ThemeBackgroundPanel;
 import com.phomoria.theme.ThemeButton;
 import com.phomoria.theme.ThemeConfig;
@@ -30,7 +33,34 @@ public final class StartScreen extends JPanel {
         add(background, BorderLayout.CENTER);
         pay.addActionListener(e -> {
             AppContext.clearVoucherAuthorization();
-            new PaymentDialog(frame, frame::showFrameSelection).setVisible(true);
+            pay.setEnabled(false);
+            new SwingWorker<String, Void>() {
+                @Override protected String doInBackground() throws Exception {
+                    String token = CloudConfigManager.getConfig().getToken();
+                    // Existing installations without a Cloud account keep the legacy Midtrans flow.
+                    if (token == null || token.isBlank()) return "midtrans";
+                    return new PaymentProviderService().getProvider();
+                }
+
+                @Override protected void done() {
+                    pay.setEnabled(true);
+                    try {
+                        String provider = get();
+                        if ("doku".equalsIgnoreCase(provider)) {
+                            new DokuPaymentDialog(frame, frame::showFrameSelection).setVisible(true);
+                        } else {
+                            new PaymentDialog(frame, frame::showFrameSelection).setVisible(true);
+                        }
+                    } catch (Exception ex) {
+                        DebugLog.error("Could not resolve account payment provider. Payment was not started.", ex);
+                        JOptionPane.showMessageDialog(frame,
+                                "Tidak dapat membaca pengaturan payment gateway akun.\\n"
+                                        + "Pembayaran belum dimulai untuk mencegah penggunaan provider yang salah.\\n\\n"
+                                        + rootMessage(ex),
+                                "Payment Gateway", JOptionPane.ERROR_MESSAGE);
+                    }
+                }
+            }.execute();
         });
         settings.addActionListener(e -> frame.showSettings());
         background.addComponentListener(new java.awt.event.ComponentAdapter() {
@@ -61,6 +91,12 @@ public final class StartScreen extends JPanel {
     public void removeNotify() {
         if (printWarningTimer != null) printWarningTimer.stop();
         super.removeNotify();
+    }
+
+    private static String rootMessage(Exception ex) {
+        Throwable cause = ex;
+        while (cause.getCause() != null) cause = cause.getCause();
+        return cause.getMessage() == null ? cause.toString() : cause.getMessage();
     }
 
     private void layoutThemeElements() {
