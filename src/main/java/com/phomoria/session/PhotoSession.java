@@ -15,9 +15,18 @@ public final class PhotoSession {
     private final List<BufferedImage> photos = new ArrayList<>();
     private final Map<Integer, Path> livePhotoClips = new HashMap<>();
     private final int slotCount;
-    private final String sessionId = UUID.randomUUID().toString();
+    private final String sessionId;
 
-    public PhotoSession(int slotCount) { this.slotCount = Math.max(1, slotCount); }
+    public PhotoSession(int slotCount) {
+        this(slotCount, null);
+    }
+
+    public PhotoSession(int slotCount, String sessionId) {
+        this.slotCount = Math.max(1, slotCount);
+        this.sessionId = sessionId == null || sessionId.isBlank()
+                ? UUID.randomUUID().toString()
+                : sessionId;
+    }
     public int getSlotCount() { return slotCount; }
     public String getSessionId() { return sessionId; }
     public List<BufferedImage> getPhotos() { return Collections.unmodifiableList(photos); }
