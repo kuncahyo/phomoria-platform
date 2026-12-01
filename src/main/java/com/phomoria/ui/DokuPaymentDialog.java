@@ -1,6 +1,7 @@
 package com.phomoria.ui;
 
 import com.phomoria.cloud.CloudPaymentService;
+import com.phomoria.app.AppContext;
 import com.phomoria.debug.DebugLog;
 import javax.swing.*;
 import java.awt.*;
@@ -120,8 +121,14 @@ public final class DokuPaymentDialog extends JDialog {
                     }
                     pollTimer.start();
                 } catch (Exception ex) {
-                    message.setText("<html><div style='text-align:center'>"
-                            + escape(rootMessage(ex)) + "</div></html>");
+                    String error = rootMessage(ex);
+                    if (error.contains("status EXPIRED") || error.contains("status CANCELLED")) {
+                        AppContext.beginNewSessionId();
+                        message.setText("Transaksi sebelumnya sudah berakhir. Silakan mulai pembayaran baru.");
+                    } else {
+                        message.setText("<html><div style='text-align:center'>"
+                                + escape(error) + "</div></html>");
+                    }
                     payWithDoku.setEnabled(true);
                     useVoucher.setEnabled(true);
                     close.setEnabled(true);
@@ -210,6 +217,7 @@ public final class DokuPaymentDialog extends JDialog {
         }
         closing = true;
         pollTimer.stop();
+        if (terminal) AppContext.beginNewSessionId();
         dispose();
     }
 
