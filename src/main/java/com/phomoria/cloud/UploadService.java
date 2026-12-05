@@ -147,7 +147,7 @@ public final class UploadService {
             }
             JsonObject json = gson.fromJson(body, JsonObject.class);
             if (json == null || !json.has("success") || !json.get("success").getAsBoolean()
-                    || !json.has("status") || !"COMPLETED".equalsIgnoreCase(json.get("status").getAsString())) {
+                    || !json.has("session") || !json.get("session").isJsonObject()) {
                 throw new IllegalStateException("Response finalisasi sesi tidak valid: " + body);
             }
         } catch (Exception ex) {
