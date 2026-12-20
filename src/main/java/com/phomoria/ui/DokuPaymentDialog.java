@@ -39,6 +39,7 @@ public final class DokuPaymentDialog extends JDialog {
     private boolean voucherFallbackAllowed;
     private int remainingSeconds;
     private int pollsSinceRefresh;
+    private String lastLoggedPaymentStatus = "";
     private volatile long refreshBackoffUntilNanos;
     private static final int REFRESH_EVERY_POLLS = 6;
     private static final long REFRESH_RATE_LIMIT_BACKOFF_NANOS = Duration.ofSeconds(60).toNanos();
@@ -100,6 +101,11 @@ public final class DokuPaymentDialog extends JDialog {
                 if (closing) return;
                 try {
                     payment = get();
+                    DebugLog.info("DOKU payment created. transaction=" + maskTransactionId(payment.transactionId())
+                            + ", amount=" + payment.amount() + ", status=" + payment.status()
+                            + ", qrAvailable=" + !payment.qrContent().isBlank()
+                            + ", expiresAt=" + payment.expiresAt());
+                    lastLoggedPaymentStatus = payment.status() == null ? "" : payment.status();
                     String totalText = java.text.NumberFormat
                             .getCurrencyInstance(new java.util.Locale("id", "ID"))
                             .format(payment.amount());
@@ -124,6 +130,7 @@ public final class DokuPaymentDialog extends JDialog {
                     }
                     pollTimer.start();
                 } catch (Exception ex) {
+                    DebugLog.error("DOKU payment creation failed.", ex);
                     String error = rootMessage(ex);
                     if (error.contains("status EXPIRED") || error.contains("status CANCELLED")) {
                         AppContext.beginNewSessionId();
@@ -141,7 +148,6 @@ public final class DokuPaymentDialog extends JDialog {
                                 + escape(error)
                                 + "<br><br>Gunakan voucher jika tersedia, atau pilih Midtrans melalui pengaturan provider.</div></html>");
                     }
-                    DebugLog.error("Could not create DOKU SNAP QRIS.", ex);
                 }
             }
         }.execute();
@@ -245,7 +251,23 @@ public final class DokuPaymentDialog extends JDialog {
                 pollsSinceRefresh++;
                 if (pollsSinceRefresh >= REFRESH_EVERY_POLLS) {
                     pollsSinceRefresh = 0;
-                    return service.refreshStatus(payment.transactionId());
+                    long startedNanos = System.nanoTime();
+                    String transaction = maskTransactionId(payment.transactionId());
+                    DebugLog.info("DOKU provider refresh requested. transaction=" + transaction);
+                    try {
+                        String status = service.refreshStatus(payment.transactionId());
+                        long elapsedMs = Duration.ofNanos(System.nanoTime() - startedNanos).toMillis();
+                        DebugLog.info("DOKU provider refresh completed. transaction=" + transaction
+                                + ", status=" + status + ", elapsedMs=" + elapsedMs);
+                        return status;
+                    } catch (Exception ex) {
+                        long elapsedMs = Duration.ofNanos(System.nanoTime() - startedNanos).toMillis();
+                        CloudPaymentService.ApiException apiException = findApiException(ex);
+                        DebugLog.warn("DOKU provider refresh failed. transaction=" + transaction
+                                + ", httpStatus=" + (apiException == null ? "unknown" : apiException.getStatusCode())
+                                + ", elapsedMs=" + elapsedMs + ", message=" + rootMessage(ex));
+                        throw ex;
+                    }
                 }
                 return service.checkStatus(payment.transactionId());
             }
@@ -256,6 +278,13 @@ public final class DokuPaymentDialog extends JDialog {
                 try {
                     String status = get();
                     pollFailureLogged = false;
+                    if (status != null && !status.equalsIgnoreCase(lastLoggedPaymentStatus)) {
+                        DebugLog.info("DOKU payment status changed. transaction="
+                                + maskTransactionId(payment.transactionId())
+                                + ", previous=" + (lastLoggedPaymentStatus.isBlank() ? "unknown" : lastLoggedPaymentStatus)
+                                + ", current=" + status);
+                        lastLoggedPaymentStatus = status;
+                    }
                     if ("PAID".equalsIgnoreCase(status)) {
                         completePayment();
                     } else if (isTerminal(status)) {
@@ -275,6 +304,9 @@ public final class DokuPaymentDialog extends JDialog {
                         // Continue GET status checks and pause provider refresh attempts.
                         refreshBackoffUntilNanos = System.nanoTime() + REFRESH_RATE_LIMIT_BACKOFF_NANOS;
                         pollsSinceRefresh = 0;
+                        DebugLog.warn("DOKU refresh rate limited (HTTP 429). transaction="
+                                + maskTransactionId(payment.transactionId()) + ", backoffSeconds=60"
+                                + "; local status checks continue.");
                         note.setText("Pemeriksaan pembayaran tetap berjalan. Sinkronisasi DOKU dijeda sebentar...");
                     } else {
                         note.setText("Koneksi terganggu. Status pembayaran akan diperiksa kembali...");
@@ -419,6 +451,12 @@ public final class DokuPaymentDialog extends JDialog {
             expiryGraceTimer.stop();
             expiryGraceTimer = null;
         }
+    }
+
+    private static String maskTransactionId(String transactionId) {
+        if (transactionId == null || transactionId.isBlank()) return "unknown";
+        int visible = Math.min(6, transactionId.length());
+        return "..." + transactionId.substring(transactionId.length() - visible);
     }
 
     private static CloudPaymentService.ApiException findApiException(Throwable throwable) {
