@@ -323,8 +323,28 @@ public final class UploadQueueManager {
             if (CloudConfigManager.getConfig().getToken().isBlank()) return;
             long now = System.currentTimeMillis();
             for (UploadQueueEntry entry : newestFirst(STORE.loadAll())) {
-                if (entry.galleryUrl.isBlank() || "COMPLETED".equals(entry.status)
-                        || entry.nextAttemptAt > now) continue;
+                if (entry.galleryUrl.isBlank() || entry.nextAttemptAt > now) continue;
+
+                // Older versions could mark a session COMPLETED after the server
+                // completed its then-current manifest, even though a later optional
+                // file (GIF/Live Photo) was already present in the local queue.
+                // Re-open only when a real local asset is still unuploaded.
+                if ("COMPLETED".equalsIgnoreCase(entry.status)) {
+                    List<UploadService.AssetFile> localAssets =
+                            new UploadService().getAssets(STORE.folder(entry.sessionId));
+                    boolean hasUnuploadedAsset = localAssets.stream()
+                            .anyMatch(asset -> entry.uploadedAssetKeys == null
+                                    || !entry.uploadedAssetKeys.contains(asset.getKey()));
+                    if (!hasUnuploadedAsset) continue;
+
+                    entry.status = "UPLOADING";
+                    entry.nextAttemptAt = 0;
+                    entry.updatedAt = System.currentTimeMillis();
+                    STORE.save(entry);
+                    DebugLog.warn("Reopening completed upload queue entry because local assets remain. session="
+                            + entry.sessionId);
+                }
+
                 if (!"RESERVED".equals(entry.status) && !"UPLOADING".equals(entry.status)
                         && !"RETRY".equals(entry.status) && !"PARTIAL".equals(entry.status)) continue;
                 uploadNextAsset(entry);
@@ -376,10 +396,13 @@ public final class UploadQueueManager {
                         + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - assetStarted));
                 entry.uploadedAssetKeys.add(next.getKey());
                 entry.serverStatus = service.fetchSessionStatus(entry.sessionCode);
-                if ("COMPLETED".equalsIgnoreCase(entry.serverStatus) && !entry.optionalAssetsPending) {
-                    entry.status = "COMPLETED";
-                    entry.nextAttemptAt = 0;
-                } else if (entry.optionalAssetsPending) {
+                // The server may report COMPLETED for the manifest it knew
+                // before a delayed optional asset was registered. Do not trust
+                // that status to finish the local queue: another local file may
+                // still be waiting (for example live_photo.mp4 after animation.gif).
+                // The next queue scan checks every published local asset before
+                // calling finalizeSession().
+                if (entry.optionalAssetsPending) {
                     entry.status = "PARTIAL";
                     entry.nextAttemptAt = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(8);
                 } else {
