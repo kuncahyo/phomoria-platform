@@ -323,8 +323,26 @@ public final class UploadQueueManager {
             if (CloudConfigManager.getConfig().getToken().isBlank()) return;
             long now = System.currentTimeMillis();
             for (UploadQueueEntry entry : newestFirst(STORE.loadAll())) {
-                if (entry.galleryUrl.isBlank() || "COMPLETED".equals(entry.status)
-                        || entry.nextAttemptAt > now) continue;
+                if (entry.galleryUrl.isBlank() || entry.nextAttemptAt > now) continue;
+
+                // Recover entries that an older client version marked COMPLETED
+                // while a published optional asset was still waiting locally.
+                if ("COMPLETED".equals(entry.status)) {
+                    List<UploadService.AssetFile> localAssets =
+                            new UploadService().getAssets(STORE.folder(entry.sessionId));
+                    boolean hasUnuploadedLocalAssets = localAssets.stream()
+                            .anyMatch(asset -> entry.uploadedAssetKeys == null
+                                    || !entry.uploadedAssetKeys.contains(asset.getKey()));
+                    if (!hasUnuploadedLocalAssets) continue;
+
+                    entry.status = "UPLOADING";
+                    entry.nextAttemptAt = 0;
+                    entry.updatedAt = System.currentTimeMillis();
+                    STORE.save(entry);
+                    DebugLog.warn("Recovered completed queue entry with unuploaded local assets. session="
+                            + entry.sessionId);
+                }
+
                 if (!"RESERVED".equals(entry.status) && !"UPLOADING".equals(entry.status)
                         && !"RETRY".equals(entry.status) && !"PARTIAL".equals(entry.status)) continue;
                 uploadNextAsset(entry);
