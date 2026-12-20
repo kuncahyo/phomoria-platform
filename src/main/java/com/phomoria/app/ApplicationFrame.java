@@ -8,6 +8,7 @@ import com.phomoria.ui.SettingsScreen;
 import com.phomoria.ui.StartScreen;
 import com.phomoria.debug.DebugConsoleDialog;
 import com.phomoria.debug.DebugLog;
+import com.phomoria.cloud.DeviceHeartbeatService;
 import com.phomoria.ui.FrameSelectionScreen;
 import com.phomoria.ui.UpdateScreen;
 import com.phomoria.update.UpdateCheckResult;
@@ -33,6 +34,7 @@ public final class ApplicationFrame extends JFrame {
 
     private final CardLayout cards = new CardLayout();
     private final JPanel root = new JPanel(cards);
+    private final DeviceHeartbeatService heartbeatService = new DeviceHeartbeatService();
 
     public ApplicationFrame() {
         super("Phomoria Platform");
@@ -146,6 +148,7 @@ public final class ApplicationFrame extends JFrame {
 
             if (valid) {
                 DebugLog.info("Application exit authorized.");
+                heartbeatService.stop();
                 dispose();
                 System.exit(0);
             }
@@ -224,6 +227,7 @@ public final class ApplicationFrame extends JFrame {
 
     public void showStart() {
         DebugLog.info("Navigation -> START");
+        heartbeatService.start();
         replace("START", new StartScreen(this));
         cards.show(root, "START");
     }
