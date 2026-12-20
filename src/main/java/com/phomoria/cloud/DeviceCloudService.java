@@ -70,6 +70,41 @@ public final class DeviceCloudService {
         }
     }
 
+    /** Send a lightweight presence update for this registered device. */
+    public boolean heartbeat() throws Exception {
+        DeviceInfo device = DeviceManager.getDevice();
+        if (device == null || device.getUuid().isBlank()) {
+            throw new IllegalStateException("Device UUID belum tersedia.");
+        }
+
+        String token = config.getToken();
+        if (token == null || token.isBlank()) {
+            return false;
+        }
+
+        String url = config.getServer().replaceAll("/+$", "") + "/api/device/heartbeat";
+        JsonObject request = new JsonObject();
+        request.addProperty("device_uuid", device.getUuid());
+
+        HttpPost post = new HttpPost(url);
+        post.setHeader("Accept", "application/json");
+        post.setHeader("Content-Type", "application/json");
+        post.setHeader("Authorization", "Bearer " + token);
+        post.setEntity(new StringEntity(GSON.toJson(request), ContentType.APPLICATION_JSON));
+
+        try (CloseableHttpClient client = HttpClients.createDefault();
+             CloseableHttpResponse response = client.execute(post)) {
+            String body = response.getEntity() == null ? "" : EntityUtils.toString(response.getEntity());
+            int status = response.getCode();
+            if (status < 200 || status >= 300) {
+                DebugLog.warn("Device heartbeat failed. HTTP " + status + ": " + body);
+                return false;
+            }
+            JsonObject json = GSON.fromJson(body, JsonObject.class);
+            return json != null && json.has("success") && json.get("success").getAsBoolean();
+        }
+    }
+
     public static final class DeviceCloudException extends RuntimeException {
         public DeviceCloudException(String message) { super(message); }
     }
