@@ -39,6 +39,9 @@ public final class DokuPaymentDialog extends JDialog {
     private boolean voucherFallbackAllowed;
     private int remainingSeconds;
     private int pollsSinceRefresh;
+    private volatile long refreshBackoffUntilNanos;
+    private static final int REFRESH_EVERY_POLLS = 6;
+    private static final long REFRESH_RATE_LIMIT_BACKOFF_NANOS = Duration.ofSeconds(60).toNanos();
     private Timer expiryGraceTimer;
 
     public DokuPaymentDialog(JFrame owner, Runnable paymentSuccess) {
@@ -233,8 +236,14 @@ public final class DokuPaymentDialog extends JDialog {
         polling = true;
         new SwingWorker<String, Void>() {
             @Override protected String doInBackground() throws Exception {
+                // Keep inexpensive local status checks frequent, but call the provider
+                // refresh endpoint less often to stay comfortably below Cloud's throttle.
+                if (System.nanoTime() < refreshBackoffUntilNanos) {
+                    return service.checkStatus(payment.transactionId());
+                }
+
                 pollsSinceRefresh++;
-                if (pollsSinceRefresh >= 4) {
+                if (pollsSinceRefresh >= REFRESH_EVERY_POLLS) {
                     pollsSinceRefresh = 0;
                     return service.refreshStatus(payment.transactionId());
                 }
@@ -260,7 +269,16 @@ public final class DokuPaymentDialog extends JDialog {
                         cancel.setText("TUTUP");
                     }
                 } catch (Exception ex) {
-                    note.setText("Koneksi terganggu. Status pembayaran akan diperiksa kembali...");
+                    CloudPaymentService.ApiException apiException = findApiException(ex);
+                    if (apiException != null && apiException.getStatusCode() == 429) {
+                        // A 429 is a temporary refresh limit, not a payment failure.
+                        // Continue GET status checks and pause provider refresh attempts.
+                        refreshBackoffUntilNanos = System.nanoTime() + REFRESH_RATE_LIMIT_BACKOFF_NANOS;
+                        pollsSinceRefresh = 0;
+                        note.setText("Pemeriksaan pembayaran tetap berjalan. Sinkronisasi DOKU dijeda sebentar...");
+                    } else {
+                        note.setText("Koneksi terganggu. Status pembayaran akan diperiksa kembali...");
+                    }
                     if (!pollFailureLogged) {
                         DebugLog.error("DOKU QRIS payment status polling failed.", ex);
                         pollFailureLogged = true;
@@ -401,6 +419,17 @@ public final class DokuPaymentDialog extends JDialog {
             expiryGraceTimer.stop();
             expiryGraceTimer = null;
         }
+    }
+
+    private static CloudPaymentService.ApiException findApiException(Throwable throwable) {
+        Throwable cause = throwable;
+        while (cause != null) {
+            if (cause instanceof CloudPaymentService.ApiException apiException) {
+                return apiException;
+            }
+            cause = cause.getCause();
+        }
+        return null;
     }
 
     private boolean isDefinitiveNoTransactionRejection(Exception exception) {
