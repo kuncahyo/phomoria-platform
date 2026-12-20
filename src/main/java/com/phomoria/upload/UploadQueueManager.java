@@ -376,12 +376,25 @@ public final class UploadQueueManager {
                         + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - assetStarted));
                 entry.uploadedAssetKeys.add(next.getKey());
                 entry.serverStatus = service.fetchSessionStatus(entry.sessionCode);
-                if ("COMPLETED".equalsIgnoreCase(entry.serverStatus) && !entry.optionalAssetsPending) {
-                    entry.status = "COMPLETED";
+
+                // The server may report COMPLETED after the GIF upload while a
+                // later optional asset (notably Live Photo) is already published
+                // locally. Never complete the durable queue entry until every
+                // currently available local asset has been uploaded.
+                boolean hasUnuploadedLocalAssets = service.getAssets(folder).stream()
+                        .anyMatch(asset -> !entry.uploadedAssetKeys.contains(asset.getKey()));
+
+                if (hasUnuploadedLocalAssets) {
+                    entry.status = "UPLOADING";
                     entry.nextAttemptAt = 0;
+                    DebugLog.info("Server session is " + entry.serverStatus
+                            + " but local assets remain; continuing upload. session=" + entry.sessionId);
                 } else if (entry.optionalAssetsPending) {
                     entry.status = "PARTIAL";
                     entry.nextAttemptAt = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(8);
+                } else if ("COMPLETED".equalsIgnoreCase(entry.serverStatus)) {
+                    entry.status = "COMPLETED";
+                    entry.nextAttemptAt = 0;
                 } else {
                     entry.status = "UPLOADING";
                     entry.nextAttemptAt = 0;
@@ -389,7 +402,8 @@ public final class UploadQueueManager {
                 entry.lastError = "";
                 entry.attemptCount = 0;
                 DebugLog.info("Uploaded session asset. session=" + entry.sessionId
-                        + ", asset=" + next.getKey());
+                        + ", asset=" + next.getKey()
+                        + ", remainingLocalAssets=" + (hasUnuploadedLocalAssets ? "yes" : "no"));
             } else if (entry.optionalAssetsPending) {
                 // Core assets may already be online, but optional renderers can still
                 // publish GIF/Live Photo later. Do not mark this session completed yet.
